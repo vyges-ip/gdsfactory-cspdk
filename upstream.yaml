@@ -1,0 +1,24 @@
+schema_version: "vyges-upstream-v1"
+upstream:
+  type: "standalone"
+  repo: https://github.com/gdsfactory/cspdk
+  branch: main
+  commit: 2105319f7173996dc775b61c18126a0be7951f32
+  extracted_at: "2026-12-05T02:35:10Z"
+# `rtl` is the sync job's name for "copy these paths"; a PDK has no RTL. Only what is listed is copied.
+import:
+  rtl:
+    - path: "cspdk"
+      map_to: "cspdk"
+    - path: "install_tech.py"
+      map_to: "install_tech.py"
+    - path: "pyproject.toml"
+      map_to: "pyproject.toml"
+  license:
+    - path: "LICENSE"
+  readme:
+    - path: "README.md"
+license:
+  spdx: MIT
+  file: LICENSE
+metadata_locked: true
