@@ -1,5 +1,6 @@
 """This module contains the building blocks for the SiN300 technology."""
 
+import math
 from functools import partial
 
 import gdsfactory as gf
@@ -12,8 +13,10 @@ from gdsfactory.typings import (
     Size,
 )
 
+from cspdk._cells import _grating_coupler_rectangular, _heater, _heater_gap
 from cspdk._checks import check_min
 from cspdk.sin300._schematic import (
+    bend_circular_schematic,
     bend_euler_schematic,
     bend_s_schematic,
     coupler_schematic,
@@ -28,6 +31,7 @@ from cspdk.sin300._schematic import (
     taper_schematic,
     wire_corner_schematic,
 )
+from cspdk.sin300.config import PATH
 from cspdk.sin300.tech import LAYER, TECH, Tech
 
 ################
@@ -128,6 +132,41 @@ def bend_euler(
 bend_euler_nc = partial(bend_euler, cross_section="xs_nc")
 bend_euler_no = partial(bend_euler, cross_section="xs_no")
 
+
+@gf.cell(tags=["cells"], schematic_function=bend_circular_schematic)
+def bend_circular(
+    radius: float = 80.0,
+    angle: float = 90.0,
+    npoints: int | None = None,
+    cross_section: CrossSectionSpec = "xs_nc",
+) -> Component:
+    """A circular bend; defaults reproduce the foundry 90 degree bend.
+
+    The MPW #14 standard components are circular bends of radius 80 um
+    (1550 nm, ``bend_circular_nc``) and 60 um (1310 nm, ``bend_circular_no``),
+    drawn with about 0.25 um segments: ``npoints`` defaults to
+    ``radius * angle / 14.4``, which reproduces both template cells exactly.
+    Routing keeps the ``bend_euler`` cells and the 30 um cross-section radius.
+
+    Args:
+        radius: bend radius in um.
+        angle: bend angle in degrees.
+        npoints: number of points along the arc (default: as the foundry cells).
+        cross_section: a cross section or its name or a function generating a cross section.
+    """
+    if npoints is None:
+        npoints = max(2, round(abs(radius * angle) / 14.4))
+    xs = gf.get_cross_section(cross_section, radius=radius)
+    path = gf.path.arc(radius=radius, angle=angle, npoints=npoints)
+    c = path.extrude(xs)
+    c.info["length"] = abs(radius * angle) * math.pi / 180
+    c.info["radius"] = radius
+    return c
+
+
+bend_circular_nc = partial(bend_circular, radius=80.0, cross_section="xs_nc")
+bend_circular_no = partial(bend_circular, radius=60.0, cross_section="xs_no")
+
 ################
 # Transitions
 ################
@@ -191,7 +230,7 @@ def mmi1x2(
     width_taper: float = 5.5,
     length_taper: float = 50.0,
     length_mmi: float = 64.7,
-    gap_mmi: float = 0.4,
+    gap_mmi: float = 0.3,
     cross_section: CrossSectionSpec = "xs_nc",
 ) -> Component:
     """An mmi1x2.
@@ -221,6 +260,8 @@ def mmi1x2(
     )
 
 
+# The MPW-14 template and the standard-components PDF put the outputs 2.9 um
+# off-axis (a 0.3 um gap at the body); the older library GDS had 2.95 um.
 mmi1x2_nc = partial(mmi1x2, length_mmi=64.7, cross_section="xs_nc")
 # Dimensions from the bundled SiN300nm_1310nm_TE_STRIP_2x1_MMI.gds.
 mmi1x2_no = partial(
@@ -351,35 +392,57 @@ coupler_no = partial(coupler, cross_section="xs_no")
 @gf.cell(tags=["cells"], schematic_function=grating_coupler_rectangular_schematic)
 def grating_coupler_rectangular(
     period: float = 1.32,
-    n_periods: int = 22,
+    n_periods: int = 30,
     length_taper: float = 200.0,
     wavelength: float = 1.55,
-    cross_section="xs_nc",
+    cross_section: CrossSectionSpec = "xs_nc",
+    *,
+    fill_factor: float = 0.5,
+    width_grating: float = 10.0,
+    length_grating: float = 43.455,
+    grating_offset: float = 0.342,
+    teeth_overhang: float = 0.5,
+    fiber_angle: float = 20.0,
 ) -> Component:
     """A grating coupler with straight and parallel teeth.
 
+    Defaults reproduce the MPW #14 template's SiN300_1550nm_TE_strip_GC exactly,
+    and ``grating_coupler_rectangular_no`` its 1310 nm cell: a 200 um taper to a
+    10 um slab, and 30 trenches (50% etched, 11 um tall) starting 0.342 um
+    after the taper, as in the standard-components PDF.
+
     Args:
-        period: the period of the grating
-        n_periods: the number of grating teeth
-        length_taper: the length of the taper tapering up to the grating
-        wavelength: the center wavelength for which the grating is designed
+        period: grating period in um.
+        n_periods: number of etched trenches.
+        length_taper: length of the taper from the waveguide to the slab in um.
+        wavelength: centre wavelength in um.
         cross_section: a cross section or its name or a function generating a cross section.
+        fill_factor: etched trench width as a fraction of the period.
+        width_grating: width of the slab under the grating in um.
+        length_grating: slab length after the taper in um.
+        grating_offset: distance from the end of the taper to the first trench in um.
+        teeth_overhang: how far the trenches extend beyond each side of the slab in um.
+        fiber_angle: fibre angle in degrees (PDF: 19-20 at 1550 nm, 7-11 at 1310 nm).
     """
-    return gf.c.grating_coupler_rectangular(
-        n_periods=n_periods,
+    check_min(
+        "period*(1-fill_factor)",
+        period * (1 - fill_factor),
+        TECH.grating_gap_min,
+        TECH.design_rules,
+    )
+    return _grating_coupler_rectangular(
         period=period,
+        n_periods=n_periods,
+        fill_factor=fill_factor,
         length_taper=length_taper,
+        width_grating=width_grating,
+        length_grating=length_grating,
+        grating_offset=grating_offset,
+        teeth_overhang=teeth_overhang,
         wavelength=wavelength,
-        taper=taper,
         cross_section=cross_section,
-        fill_factor=0.5,
-        width_grating=11.0,
-        polarization="te",
-        layer_slab=LAYER.NITRIDE,
         layer_grating=LAYER.NITRIDE_ETCH,
-        fiber_angle=20.0,
-        slab_xmin=-1.0,
-        slab_offset=0.0,
+        fiber_angle=fiber_angle,
     )
 
 
@@ -393,7 +456,7 @@ grating_coupler_rectangular_nc = partial(
 grating_coupler_rectangular_no = partial(
     grating_coupler_rectangular,
     period=0.964,
-    n_periods=36,
+    length_grating=32.953,
     wavelength=1.31,
     cross_section="xs_no",
 )
@@ -539,6 +602,111 @@ mzi_no = partial(
 def pad() -> Component:
     """An electrical pad."""
     return gf.c.pad(layer=LAYER.PAD, size=(100.0, 100.0))
+
+
+@gf.cell(tags=["cells"])
+def heater(
+    length: float = 200.0,
+    width: float = 0.9,
+    lead_height: float = 50.0,
+    lead_width: float = 50.0,
+    taper_height: float = 30.0,
+    pad_size: float = 100.0,
+    pad_offset: float = 40.0,
+) -> Component:
+    """The foundry heater; defaults reproduce the MPW #14 template's Heater cell.
+
+    A ``width`` x ``length`` filament (GDS 39) along x, centred on y = 0, with a
+    lead at each end widening to ``lead_width`` and a contact pad (GDS 41) of
+    side ``pad_size`` above each lead. The template filament is 0.9 um wide;
+    the MPW #14 guidelines (6.3) advise 2 um for high-load use. Electrical
+    ports ``e1`` (left) and ``e2`` (right) sit on the top edge of each pad.
+
+    Args:
+        length: filament length in um.
+        width: filament width in um.
+        lead_height: height of the leads above the filament in um.
+        lead_width: width of the leads at the top in um.
+        taper_height: height of the pad taper above the leads in um.
+        pad_size: side of the square contact pads in um.
+        pad_offset: distance from each filament end to its pad centre in um.
+    """
+    check_min("width", width, TECH.heater_width_min, TECH.design_rules)
+    check_min("lead_width", lead_width, TECH.heater_width_min, TECH.design_rules)
+    check_min(
+        "gap between the heater pads",
+        _heater_gap(
+            length=length,
+            width=width,
+            lead_width=lead_width,
+            pad_size=pad_size,
+            pad_offset=pad_offset,
+        ),
+        TECH.pad_gap_min,
+        TECH.design_rules,
+    )
+    return _heater(
+        length=length,
+        width=width,
+        lead_height=lead_height,
+        lead_width=lead_width,
+        taper_height=taper_height,
+        pad_size=pad_size,
+        pad_offset=pad_offset,
+        layer_heater=LAYER.HEATER,
+        layer_pad=LAYER.PAD,
+    )
+
+
+################
+# Photodiodes
+################
+# Flip-chip InGaAs photodiode sites (OSI Optoelectronics FCI-InGaAs-300B1),
+# imported from the MPW #14 GDS template and centred on the PD active area. The
+# PD layers (140/1, 147/1, 150/1) are information only; the two contact pads on
+# GDS 41 are the routing the PD is bonded to (design guidelines 5.1). Cathode
+# above, anode below, as in the standard-components PDF.
+
+
+def _add_photodiode_pads(c: Component) -> None:
+    """Add the cathode (e1) and anode (e2) pad ports on the outer pad edges."""
+    for name, center, orientation, width in (
+        ("e1", (0, 325), 90, 202),
+        ("e2", (0, -315), 270, 300),
+    ):
+        c.add_port(
+            name,
+            center=center,
+            orientation=orientation,
+            width=width,
+            layer=LAYER.PAD,
+            port_type="electrical",
+        )
+
+
+@gf.cell(tags=["fixed", "photodiode", "detector"])
+def photodiode() -> Component:
+    """Flip-chip InGaAs photodiode site with its contact pads and no waveguide.
+
+    Cornerstone MPW #14 cell ``SiN300_PD_FCI300B1_Plain``.
+    """
+    c = gf.import_gds(PATH.gds / "SiN300_PD_FCI300B1_Plain.gds")
+    _add_photodiode_pads(c)
+    return c
+
+
+@gf.cell(tags=["fixed", "photodiode", "detector"])
+def photodiode_integrated() -> Component:
+    """Flip-chip InGaAs photodiode fed by a grating coupler under its active area.
+
+    Cornerstone MPW #14 cell ``SiN300_PD_FCI300B1_Integrated``: the 1550 nm
+    grating coupler is centred on the active area, and light enters through the
+    ``xs_nc`` strip waveguide port o1 at the east edge, (537, 0).
+    """
+    c = gf.import_gds(PATH.gds / "SiN300_PD_FCI300B1_Integrated.gds")
+    c.add_port("o1", center=(537, 0), orientation=0, cross_section="xs_nc")
+    _add_photodiode_pads(c)
+    return c
 
 
 @gf.cell(tags=["cells"])
