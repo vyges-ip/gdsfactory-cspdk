@@ -3,7 +3,7 @@ upstream:
   type: "standalone"
   repo: https://github.com/gdsfactory/cspdk
   branch: main
-  commit: 759144aaa0d5a3eceacf9e3fb695e4661cba5711
+  commit: 6f679dc641d69f8ef94f8f94f5060fbe909f4f05
   extracted_at: "2026-12-05T02:35:10Z"
 # `rtl` is the sync job's name for "copy these paths"; a PDK has no RTL. Only what is listed is copied.
 import:

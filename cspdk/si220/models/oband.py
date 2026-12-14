@@ -7,10 +7,9 @@ from functools import partial
 
 import jax.numpy as jnp
 import sax
-import sax.models as sm
 from numpy.typing import NDArray
 
-from cspdk._models import _bend_s_length, _euler_length
+from cspdk._models import _bend_s_length, _euler_length, _straight_model
 from cspdk.si220.tech import TECH
 
 from . import gratings, waveguides
@@ -24,7 +23,7 @@ Float = float | FloatArray
 
 # loss_dB_cm: placeholder equal to C-band until measured O-band data is available
 _straight_strip = partial(
-    sm.straight,
+    _straight_model,
     length=10.0,
     loss_dB_cm=3.0,
     wl0=1.31,
@@ -33,7 +32,7 @@ _straight_strip = partial(
 )
 
 _straight_rib = partial(
-    sm.straight,
+    _straight_model,
     length=10.0,
     loss_dB_cm=3.0,
     wl0=1.31,
@@ -241,9 +240,10 @@ def _coupler_ring_coupling_area(
 def _coupler_ring(
     *,
     wl: Float = 1.31,
-    gap: float = 0.1,
-    radius: float = 40.0,
-    length_x: float = 1.0,
+    gap: float = TECH.gap_strip,
+    radius: float = TECH.radius_strip,
+    length_x: float = 4.0,
+    length_extension: float = 10.0,
     p: float = 0,
     loss_dB: float = 0.0,
     cross_section: str = "strip",
@@ -256,6 +256,7 @@ def _coupler_ring(
         gap=gap,
         radius=radius,
         length_x=length_x,
+        length_extension=length_extension,
         p=p,
         loss_dB=loss_dB,
         cross_section=cross_section,
@@ -303,10 +304,7 @@ def get_models() -> dict[str, Callable[..., sax.SDict]]:
         "coupler_rib": _coupler_rib,
         "coupler_ring_coupling_area": _coupler_ring_coupling_area,
         "coupler_ring": _coupler_ring,
-        "grating_coupler_rectangular_strip": gratings._grating_coupler_oband,
-        "grating_coupler_rectangular_rib": gratings._grating_coupler_oband,
-        "grating_coupler_rectangular": gratings._grating_coupler_oband,
-        "grating_coupler_elliptical": gratings._grating_coupler_oband,
+        **gratings.get_models("oband"),
         "straight_heater_metal": _straight_heater_metal,
         "straight_heater_meander": _straight_heater_meander,
     }
